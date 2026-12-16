@@ -1,8 +1,9 @@
 #!/usr/bin/env python3
 # CisneWave-16 - Copyright (C) 2026 Gorek-DMG
 # SPDX-License-Identifier: GPL-3.0-or-later
-"""CisneWave-16 song converter: readable JSON <-> 32 KB SRAM image (.sav), the cartridge save.
-Usage: json2sav.py song.json song.sav     |   json2sav.py song.sav song.json"""
+"""CisneWave-16 song converter: readable JSON <-> cartridge save (.ram or .sav).
+A save holds up to 4 songs, one per 32 KB slot (128 KB). Saves from 32 KB builds hold slot 1 only.
+Usage: json2sav.py song.json [song2.json ...] out.ram   |   json2sav.py in.ram song.json [slot]"""
 import json, sys
 FX = 'ACDEGHKLNOPRSTVWFB'   # stored index order: F and B were added in v3
 OLD_FX = {'A':'C','B':'S','C':'K','D':'P','E':'D','F':'H','G':'L','N':'N','O':'W','P':'O','R':'R','T':'T','V':'E','W':'V'}
@@ -137,10 +138,29 @@ def sav_to_json(b):
     for w in range(16):
         o['waves'].append(''.join('%X%X' % (b[WAVES+w*16+j] & 15, b[WAVES+w*16+j] >> 4) for j in range(16)))
     return o
+SLOT = 0x8000          # one song slot; the ROM uses 4 slots in 128 KB of SRAM
+
+def usage():
+    sys.exit("usage: json2sav.py SONG.json [SONG2.json ...] OUT.ram   (up to 4 songs, one per slot)\n"
+             "       json2sav.py IN.ram OUT.json [SLOT]                 (SLOT 1-4, default 1)")
+
 if __name__ == '__main__':
-    src, dst = sys.argv[1], sys.argv[2]
-    if src.lower().endswith('.json'):
-        open(dst, 'wb').write(json_to_sav(json.load(open(src))))
+    args = sys.argv[1:]
+    if len(args) < 2: usage()
+    if args[0].lower().endswith('.json'):
+        songs, dst = args[:-1], args[-1]
+        if len(songs) > 4: usage()
+        img = bytearray(4 * SLOT)
+        for n, src in enumerate(songs):
+            img[n * SLOT:(n + 1) * SLOT] = json_to_sav(json.load(open(src)))
+        open(dst, 'wb').write(img)
+        print('wrote', dst, '-', len(songs), 'song' + ('s' if len(songs) > 1 else ''), 'in 128 KB')
     else:
-        json.dump(sav_to_json(open(src, 'rb').read()), open(dst, 'w'), separators=(',', ':'))
-    print('wrote', dst)
+        src, dst = args[0], args[1]
+        n = int(args[2]) if len(args) > 2 else 1
+        if not 1 <= n <= 4: usage()
+        data = open(src, 'rb').read()[(n - 1) * SLOT:n * SLOT]
+        if len(data) < 0x5440 or data[:4] not in (b'CW16', b'WSDJ'):
+            sys.exit(f'slot {n} of {src} holds no song')
+        json.dump(sav_to_json(data), open(dst, 'w'), separators=(',', ':'))
+        print('wrote', dst)

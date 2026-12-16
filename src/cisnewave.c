@@ -3,7 +3,8 @@
 /* CisneWave-16 - WonderSwan build
    Open Watcom C, compact model (-mc), const data in the code segment (-zc).
    RAM: DGROUP at 0x0100, wave RAM 0x0FC0, screen map 0x1000, stack 0x1800-0x1FFF, tiles 0x2000.
-   Song data lives in cartridge SRAM (segment 0x1000); blank song + PCM kit in ROM bank at 0x2000. */
+   Songs live in cartridge SRAM: four 32 KB slots, two per 64 KB bank (segments 0x1000 and 0x1800);
+   blank song + PCM kit in ROM bank at 0x2000. */
 #ifdef HOST_TRACE
 #include "host_shim.h"      /* lets the sound driver be compiled on a PC for testing */
 #else
@@ -20,7 +21,8 @@ typedef unsigned long u32;
 typedef const char __far *cstr;
 typedef u8 __far *fp;
 
-#define SR     ((fp)MK_FP(0x1000, 0))
+static u16 sr_seg;                 /* SRAM segment of the current song slot */
+#define SR     ((fp)MK_FP(sr_seg, 0))
 #define DBK    ((fp)MK_FP(0x2000, 0))
 #define TILES  ((fp)MK_FP(0, 0x2000))
 #define MAP    ((u16 __far *)MK_FP(0, 0x1000))
@@ -44,6 +46,8 @@ typedef u8 __far *fp;
 #define H_ORIENT 10
 #define H_MVOL 11
 #define H_SPK 12
+#define H_SLOT 13                  /* slot 1 header only: the slot to open at power-on */
+#define MAX_SLOTS 4
 
 #define ROWP(r)  (SR + O_ROWS + ((u16)(r) << 2))
 #define CHP(c)   (SR + O_CHN + ((u16)(c) << 5))
@@ -127,6 +131,21 @@ static u8 song_valid(void) {
 }
 static void new_song(void) {     /* first boot or unreadable SRAM: start from an empty song */
     fcopy(SR, DBK, BLANK_LEN);
+}
+static u8 slot, nslots;
+static void map_slot(u8 s) { outp(0xC1, (u8)(s >> 1)); sr_seg = (s & 1) ? 0x1800 : 0x1000; }
+/* How many 32 KB slots the cartridge really has. A smaller chip mirrors itself, so a later slot
+   lands on an earlier one: write a test byte to the slots from last to first, then the first
+   slot that doesn't read back its own byte is where the mirroring starts. */
+static u8 probe_slots(void) {
+    u8 __far *p[MAX_SLOTS]; u8 keep[MAX_SLOTS], i, n = MAX_SLOTS;
+    p[0] = p[2] = (u8 __far *)MK_FP(0x1000, 0x3C); p[1] = p[3] = (u8 __far *)MK_FP(0x1800, 0x3C);
+    for (i = 0; i < MAX_SLOTS; i++) { outp(0xC1, (u8)(i >> 1)); keep[i] = *p[i]; }
+    for (i = MAX_SLOTS; i-- > 0;) { outp(0xC1, (u8)(i >> 1)); *p[i] = (u8)(0xA5 ^ i); }
+    for (i = 0; i < MAX_SLOTS; i++) { outp(0xC1, (u8)(i >> 1)); if (*p[i] != (u8)(0xA5 ^ i)) { n = i; break; } }
+    for (i = MAX_SLOTS; i-- > 0;) { outp(0xC1, (u8)(i >> 1)); *p[i] = keep[i]; }
+    if (n == 3) n = 2;
+    return n ? n : 1;
 }
 static u8 phrase_empty(u8 p) { u8 r; fp q = PHR(p, 0); for (r = 0; r < 16; r++, q += 6) if (q[0] || q[1] != NONE || q[2] != NONE || q[4] != NONE) return 0; return 1; }
 static u8 table_empty(u8 t) { u8 r; fp q = TBR(t, 0); for (r = 0; r < 16; r++, q += 6) if (q[0] != NONE || q[1] || q[2] != NONE || q[4] != NONE) return 0; return 1; }
@@ -810,11 +829,13 @@ static const Field IFIELDS[16] = {
     { "SWEEP", I_SWP, 0, -128, 127, 16, 0, F_SGN3, 1 }, { "SWP STEP", I_SWT, 0, 0, 31, 8, 0, F_HEX2, 1 },
     { "NOISE", I_TAP, 0, 0, 7, 1, 1, F_HEX1, 2 },  { "PCM RATE", I_RATE, 0, 0, 3, 1, 1, F_RATE, 4 },
 };
-static const Field PFIELDS[9] = {
+static void open_slot(u8 s);
+static const Field PFIELDS[10] = {
     { "TEMPO", H_TEMPO, 0, 40, 255, 10, 0, F_DEC, 0 }, { "GROOVE", H_GROOVE, 0, 0, 15, 4, 0, F_HEX2, 0 },
     { "TRANSPOSE", H_TRANSP, 0, -24, 24, 12, 0, F_SGN2, 0 }, { "OUTPUT", H_OUT, 0, 0, 1, 1, 1, F_OUT, 0 },
     { "PALETTE", H_PAL, 0, 0, 2, 1, 1, F_PAL, 0 }, { "ORIENT", H_ORIENT, 0, 0, 1, 1, 1, F_ORI, 0 },
-    { "VOLUME", H_MVOL, 0, 0, 15, 4, 0, F_HEX1, 0 }, { "SPEAKER", H_SPK, 0, 0, 3, 1, 1, F_SPK, 0 }, { "CLEAR ALL", 0, 0, 0, 0, 0, 0, 0, 0 },
+    { "VOLUME", H_MVOL, 0, 0, 15, 4, 0, F_HEX1, 0 }, { "SPEAKER", H_SPK, 0, 0, 3, 1, 1, F_SPK, 0 },
+    { "SONG", 0, 0, 0, 0, 0, 0, 0, 0 }, { "CLEAR ALL", 0, 0, 0, 0, 0, 0, 0, 0 },
 };
 static const char TYPEN[3][6] = { "WAVE", "NOISE", "PCM" };
 static const char RATEN[4][4] = { "4K", "6K", "12K", "24K" };
@@ -1040,9 +1061,10 @@ static void draw_groove(void) {
 static void draw_project(void) {
     u8 i;
     put(0, 1, "PROJECT", P_HI);
-    for (i = 0; i < 9; i++) {
+    for (i = 0; i < 10; i++) {
         const Field __far *f = &PFIELDS[i]; u8 cur = pr_row == i, y = (u8)(2 + i);
-        if (i >= 8) cell(0, y, f->label, cur, 0, P_TXT);
+        if (i == 8) { put(0, y, f->label, cur ? P_HI : P_TXT); cell(10, y, fcat(fcat(fdec(slot + 1, 1), " OF "), fdec(nslots, 1)), cur, 0, P_TXT); }
+        else if (i >= 9) cell(0, y, f->label, cur, 0, P_TXT);
         else { put(0, y, f->label, cur ? P_HI : P_TXT); cell(10, y, ffmt(f, fget(SR, f)), cur, 0, P_TXT); }
     }
     update_counts();
@@ -1051,7 +1073,7 @@ static void draw_project(void) {
     put(0, 14, "PHRASES", P_DIM); put(10, 14, fcat(fdec(n_phrases, 3), "/128"), P_TXT);
     put(0, 15, "TABLES", P_DIM); put(10, 15, fcat(fdec(n_tables, 3), "/32"), P_TXT);
     put(0, 16, "SRAM", P_DIM); put(10, 16, "21568 B", P_TXT);
-    info(0, "CISNE", P_HI); info(1, "WAVE-16", P_HI); info(2, "VERSION 3", P_DIM); info(4, "32K SRAM", P_DIM); info(5, "ONE SONG", P_DIM);
+    info(0, "CISNE", P_HI); info(1, "WAVE-16", P_HI); info(2, "VERSION 3", P_DIM); info(4, nslots > 1 ? fcat(fdec(nslots, 1), " SONGS") : "ONE SONG", P_DIM);
 }
 static void draw_screen(void) {
     tclear(); calc_sel(); draw_top();
@@ -1182,7 +1204,8 @@ static u8 edit_at(u8 dir) {
     case SC_GRV: { fp g = GRV(g_idx); u8 nv = clampu((s16)g[g_row] + dx + dy * 4, 0, 15); if (nv == g[g_row]) return 0; g[g_row] = nv; return 1; }
     case SC_PROJ: {
         const Field __far *f = &PFIELDS[pr_row]; u8 ch;
-        if (pr_row >= 8) return 0;
+        if (pr_row >= 9) return 0;
+        if (pr_row == 8) { s16 n = (s16)slot + dx + dy; if (n < 0 || n >= nslots) return 0; open_slot((u8)n); return 1; }
         ch = step_field(SR, f, dx, dy);
         if (ch && pr_row == 0 && playing) ptempo = SR[H_TEMPO];
         if (ch && pr_row == 7) apply_speaker();
@@ -1202,7 +1225,7 @@ static void move_cursor(u8 dir) {
     case SC_INS: i_row = clampu((s16)i_row + dy, 0, 15); break;
     case SC_WAV: if (w_row == 0 && dx) w_pos = clampu((s16)w_pos + dx, 0, 31); if (!sel_on) w_row = clampu((s16)w_row + dy, 0, 2); break;
     case SC_GRV: g_row = clampu((s16)g_row + dy, 0, 15); break;
-    case SC_PROJ: pr_row = clampu((s16)pr_row + dy, 0, 8); break;
+    case SC_PROJ: pr_row = clampu((s16)pr_row + dy, 0, 9); break;
     }
 }
 static void b_dir(u8 dir) {
@@ -1215,7 +1238,7 @@ static void b_dir(u8 dir) {
     case SC_TBL: t_row = d > 0 ? 15 : 0; break;
     case SC_GRV: g_row = d > 0 ? 15 : 0; break;
     case SC_INS: i_row = d > 0 ? 15 : 0; break;
-    case SC_PROJ: pr_row = d > 0 ? 8 : 0; break;
+    case SC_PROJ: pr_row = d > 0 ? 9 : 0; break;
     }
 }
 static void go_screen(s8 d) {
@@ -1289,7 +1312,7 @@ static u8 tap_action(void) {
         if (w_row == 2) { snapshot(); wave_op(w_idx, w_op); say(OPN[w_op]); return 1; }
     }
     if (screen == SC_PROJ) {
-        if (pr_row == 8) {
+        if (pr_row == 9) {
             if ((u16)(frame_count - confirm_clear) > 190) { confirm_clear = frame_count; say("A AGAIN"); return 0; }
             confirm_clear = frame_count - 1000;
             stop_play(); clear_song(); undo_valid = 0; counts_dirty = 1; s_row = s_top = 0; say("CLEARED"); return 1;
@@ -1412,6 +1435,23 @@ static void poll_input(void) {
    sounds badly distorted once several channels play, so the default is 100% (r = 3). */
 static void apply_speaker(void) { u8 g = (u8)(SR[H_SPK] & 3); outp(0x91, 0x09 | ((3 - g) << 1)); }
 static void on_orient_change(void) { release_all(); apply_display(); gvalid = pvalid = 0; }
+/* Switch to another song slot. Songs are edited in place, so nothing is copied or lost: the
+   screen, orientation and speaker settings come along, and an empty slot gets a blank song.
+   The clipboard comes along too, so phrases and chains can be copied from one song to another. */
+static void open_slot(u8 s) {
+    u8 pal = SR[H_PAL], ori = SR[H_ORIENT], spk = SR[H_SPK], buf[128], from = slot; u16 o;
+    stop_play();
+    _disable(); map_slot(s); slot = s; if (!song_valid()) new_song(); _enable();
+    SR[H_PAL] = pal; SR[H_ORIENT] = ori; SR[H_SPK] = spk;
+    if (clip_valid)
+        for (o = 0; o < O_UNDO - O_CLIP; o += sizeof buf) {
+            map_slot(from); fcopy((fp)buf, SR + O_CLIP + o, sizeof buf);
+            map_slot(s); fcopy(SR + O_CLIP + o, (fp)buf, sizeof buf);
+        }
+    _disable(); outp(0xC1, 0); ((fp)MK_FP(0x1000, 0))[H_SLOT] = s; map_slot(s); _enable();
+    undo_valid = 0; counts_dirty = 1; gvalid = pvalid = 0; s_row = s_top = 0;
+    bpm = SR[H_TEMPO]; apply_speaker(); say(fcat("SONG ", fdec(s + 1, 1)));
+}
 static void hw_init(void) {
     u8 p;
     outp(0x00, 0);
@@ -1438,6 +1478,10 @@ static void hw_init(void) {
 void appmain(void) {
     u16 last_draw = 0;
     hw_init();
+    sr_seg = 0x1000; nslots = probe_slots();
+    slot = song_valid() ? SR[H_SLOT] : 0;      /* slot 1 remembers the last song opened */
+    if (slot >= nslots) slot = 0;
+    map_slot(slot);
     if (!song_valid()) new_song();
     if (SR[H_SPK] > 3) SR[H_SPK] = 0;
     apply_speaker();

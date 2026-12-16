@@ -2,7 +2,7 @@
 
 CisneWave-16 is a music tracker for the WonderSwan, WonderSwan Color and SwanCrystal. You write songs on the console with its own buttons, using the four sound channels of the hardware, and the song is saved on the cartridge as you work.
 
-This manual covers version 0.4.
+This manual covers version 0.5.
 
 ## Contents
 
@@ -26,9 +26,9 @@ This manual covers version 0.4.
 
 Download `cisnewave-16.ws` from the Releases page of the CisneWave-16 repository on GitHub.
 
-**On a console.** Copy it to a flash cartridge that gives the game at least 32 KB of SRAM or FRAM, such as a Nileswan, a WS Flash Masta USB or an 8 MB / 32 KB FRAM cart. The ROM declares that save size in its header, so carts and emulators set it aside automatically. Any WonderSwan model works. Stereo needs headphones through a headphone adapter; the built-in speaker is mono.
+**On a console.** Copy it to a flash cartridge. The ROM asks for 128 KB of save memory, which holds four songs; a cart that gives it only 32 KB still works with one song. The Nileswan gives the full 128 KB. Any WonderSwan model works. Stereo needs headphones through a headphone adapter; the built-in speaker is mono.
 
-**In an emulator.** Open the ROM in Mednafen or ares. The song is kept in the emulator's save file for the ROM.
+**In an emulator.** Open the ROM in Mednafen or ares. Your songs are kept in the emulator's save file for the ROM.
 
 ## 2. Your first sound
 
@@ -118,7 +118,8 @@ NAV right follows what is under the cursor: on a song cell it opens that chain, 
 | ORIENT | HORIZ, VERT | How you hold the console |
 | VOLUME | 0–F | Master volume |
 | SPEAKER | 100%, 200%, 400%, 800% | Built-in speaker gain. Keep 100% (see [Sound output](#13-sound-output)) |
-| CLEAR ALL | Tap A twice | Erases the song, chains and phrases. Keeps instruments, tables, grooves and waves. It can't be undone |
+| SONG | 1 to 4 | Which of the four songs you are working on. Hold A and press left or right to switch. Switching is instant and keeps every song as it is; an empty slot opens as a new empty song. The clipboard comes along, so you can copy a phrase or chain from one song and paste it into another. On a 32 KB cart this reads 1 OF 1 |
+| CLEAR ALL | Tap A twice | Erases the current song's chains and phrases. Keeps instruments, tables, grooves and waves. It can't be undone |
 
 Below the fields, MEMORY counts the chains, phrases and tables in use.
 
@@ -293,14 +294,16 @@ Hex values are written as on screen.
 
 ## 12. Saving and moving songs
 
-**On the console** the song lives in the cartridge's save memory and every edit is written there at once. There is nothing to save by hand. To back a song up, copy the save file from the flash cart or the emulator to a computer.
+**On the console** your songs live in the cartridge's save memory and every edit is written there at once. There is nothing to save by hand. CisneWave-16 opens the song you were last working on. To back songs up, copy the save file from the flash cart or the emulator to a computer.
+
+**Save file names.** The save sits next to the ROM with the same name and its own extension: `cisnewave-16.ram` on the Nileswan, `.sav` on most other carts and emulators. The contents are the same, so renaming is all it takes to move a save between them.
 
 **Backing up as text.** `tools/json2sav.py` in the repository turns a save into a readable JSON file and back (it needs Python 3):
 
-    python3 tools/json2sav.py cisnewave-16.sav my-song.json    # save to JSON
-    python3 tools/json2sav.py my-song.json cisnewave-16.sav    # JSON to save
+    python3 tools/json2sav.py cisnewave-16.ram my-song.json 2           # song 2 of a save to JSON
+    python3 tools/json2sav.py a.json b.json c.json d.json cisnewave-16.ram   # up to four songs into one save
 
-Copy a `.sav` next to the ROM with the name your cartridge or emulator expects for that ROM. Saves made by earlier test builds are converted when the ROM loads them.
+The slot number is optional and defaults to 1. A save made from JSON files replaces every song on the cart, so convert the songs you want to keep first. Saves from version 0.4 hold one song, which opens as song 1.
 
 **Updating the ROM.** Keep the file name `cisnewave-16.ws` so a flash cart keeps using the same save. Mednafen names saves after the ROM's checksum, so after an update copy the old `.sav` to the new name in its `sav` folder.
 
@@ -323,7 +326,8 @@ Copy a `.sav` next to the ROM with the name your cartridge or emulator expects f
 | A phrase loops on the wrong channel | Pick the channel with B + CURSOR left or right before pressing Start |
 | High notes sound out of tune | The hardware divider loses resolution above about C-7. The PHRASE panel shows the error in cents |
 | Distortion on the console speaker | PROJECT SPEAKER back to 100%, or turn some parts down |
-| The song isn't kept after a restart | The cartridge or emulator needs 32 KB of save memory for the ROM. Check its settings or the save file's name |
+| The song isn't kept after a restart | The cartridge or emulator needs save memory for the ROM. Check its settings and the save file's name |
+| SONG shows 1 OF 1 | The cart gives the ROM only 32 KB of save memory, enough for one song |
 | Drums sound too high or too low | PCM RATE: 12K is the natural pitch |
 
 ## 15. Quick reference

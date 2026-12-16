@@ -1,5 +1,13 @@
 # Changelog
 
+## v0.5.0 – 10 December 2026
+
+- Four songs on one cartridge. The new SONG field on the PROJECT screen switches between them instantly, and the clipboard comes along, so phrases and chains can be copied from one song to another.
+- The ROM now asks for 128 KB of save memory. Carts that give it only 32 KB keep working with one song.
+- CisneWave-16 opens the song you were last working on.
+- `tools/json2sav.py` builds a save from up to four JSON songs and reads any one song back out.
+- Saves from v0.4 open as song 1.
+
 ## v0.4.0 – 10 December 2026
 
 First public release.
