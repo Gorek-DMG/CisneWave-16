@@ -1,5 +1,12 @@
 # Changelog
 
+## v0.6.0-beta – 17 December 2026
+
+- A damaged save no longer risks hanging the console. Every value of a song is checked when it is opened and brought back into range, and the screen says REPAIRED when something was fixed.
+- The PROJECT screen shows the version.
+- `test.sh` is back: it checks the sound driver tick by tick with a new test song that uses every command, and checks the save repair.
+- `AGENTS.md`: a guide for changing the code.
+
 ## v0.5.0 – 10 December 2026
 
 - Four songs on one cartridge. The new SONG field on the PROJECT screen switches between them instantly, and the clipboard comes along, so phrases and chains can be copied from one song to another.

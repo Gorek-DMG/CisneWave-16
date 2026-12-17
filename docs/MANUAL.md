@@ -100,6 +100,8 @@ The side panel (on the right when horizontal, underneath when vertical) shows:
 - where you are and what the cursor is on;
 - short messages such as `NEW 00`, `A AGAIN` or `EMPTY ROW`.
 
+The PROJECT panel also shows the version of the ROM, such as `V0.6 BETA`.
+
 ## 7. The eight screens
 
 The screens sit in a ring. NAV right goes to the next screen and NAV left to the previous one. NAV up and down change the number of the chain, phrase, instrument, table, wave or groove being shown.
@@ -327,6 +329,7 @@ The slot number is optional and defaults to 1. A save made from JSON files repla
 | High notes sound out of tune | The hardware divider loses resolution above about C-7. The PHRASE panel shows the error in cents |
 | Distortion on the console speaker | PROJECT SPEAKER back to 100%, or turn some parts down |
 | The song isn't kept after a restart | The cartridge or emulator needs save memory for the ROM. Check its settings and the save file's name |
+| The screen says REPAIRED when a song opens | The save had damaged data, for example after the cart's battery ran flat. CisneWave-16 put every value back into range so the song can't hang the console. Check the song and make a backup |
 | SONG shows 1 OF 1 | The cart gives the ROM only 32 KB of save memory, enough for one song |
 | Drums sound too high or too low | PCM RATE: 12K is the natural pitch |
 

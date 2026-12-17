@@ -143,20 +143,31 @@ Needs [Open Watcom v2](https://github.com/open-watcom/open-watcom-v2) (16-bit C 
 
 The profile ROM writes CPU use (worst and mean sequencer tick, screen redraw time, idle loops per frame) to the last 64 bytes of the current song's slot, where it can be read from the emulator's save file.
 
+## Test
+
+    sh test.sh
+
+Needs gcc and Python 3, no emulator. It compiles the ROM's sound driver for a PC, plays the test song in `tests/coverage` (every command, instrument type and hardware mode) and compares every sound register on every tick with a reference trace. It also checks that a damaged save is repaired and a healthy one is left alone.
+
+Changing the code? Start with [AGENTS.md](AGENTS.md): a map of the source, the rules that are easy to break, the save format and the release steps.
+
 ## Releases
 
-Every push and pull request is built by GitHub Actions (`.github/workflows/build.yml`). To publish a version:
+Every push and pull request is built and tested by GitHub Actions (`.github/workflows/build.yml`). To publish a version:
 
 1. Add its notes to `CHANGELOG.md` and push.
 2. On GitHub, open Releases, choose Draft a new release, create a tag such as `v0.4.0`, paste the notes and publish.
-3. The workflow builds the ROM from that tag and attaches `cisnewave-16.ws` to the release.
+3. The workflow builds the ROM from that tag, runs the tests and attaches `cisnewave-16.ws` to the release.
 
 ## Layout
 
     src/            ROM source: cisnewave.c (driver and UI), crt0.asm (startup, interrupts)
-    tools/          gen.py (tables, font, drum kit), mkrom.py (header), json2sav.py
+    tools/          gen.py (tables, font, drum kit), mkrom.py (header), json2sav.py, hosttrace/
+    tests/          test song, its reference trace, damaged-save generator
     docs/           MANUAL.md and the README images
     build.sh        ROM build
+    test.sh         tests
+    AGENTS.md       guide for changing the code
 
 ## Memory map
 

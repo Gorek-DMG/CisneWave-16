@@ -48,6 +48,7 @@ static u16 sr_seg;                 /* SRAM segment of the current song slot */
 #define H_SPK 12
 #define H_SLOT 13                  /* slot 1 header only: the slot to open at power-on */
 #define MAX_SLOTS 4
+#define VERSION "V0.6 BETA"       /* shown on PROJECT; update for every release (10 characters at most) */
 
 #define ROWP(r)  (SR + O_ROWS + ((u16)(r) << 2))
 #define CHP(c)   (SR + O_CHN + ((u16)(c) << 5))
@@ -1073,7 +1074,7 @@ static void draw_project(void) {
     put(0, 14, "PHRASES", P_DIM); put(10, 14, fcat(fdec(n_phrases, 3), "/128"), P_TXT);
     put(0, 15, "TABLES", P_DIM); put(10, 15, fcat(fdec(n_tables, 3), "/32"), P_TXT);
     put(0, 16, "SRAM", P_DIM); put(10, 16, "21568 B", P_TXT);
-    info(0, "CISNE", P_HI); info(1, "WAVE-16", P_HI); info(2, "VERSION 3", P_DIM); info(4, nslots > 1 ? fcat(fdec(nslots, 1), " SONGS") : "ONE SONG", P_DIM);
+    info(0, "CISNE", P_HI); info(1, "WAVE-16", P_HI); info(2, VERSION, P_DIM); info(4, nslots > 1 ? fcat(fdec(nslots, 1), " SONGS") : "ONE SONG", P_DIM);
 }
 static void draw_screen(void) {
     tclear(); calc_sel(); draw_top();
@@ -1430,6 +1431,59 @@ static void poll_input(void) {
     for (d = 0; d < 4; d++) if (held[d]) { rep_cnt[d]++; if (rep_cnt[d] >= 21 && ((rep_cnt[d] - 21) & 3) == 0) { do_dir(d); redraw = 1; } if (rep_cnt[d] > 200) rep_cnt[d] = 21; }
 }
 
+/* ================================================================ damaged saves */
+/* A save can come back damaged: a flat battery, or a cart pulled out while it was being written.
+   Every value is brought back into the range the editor and the driver expect, so damaged data
+   reads as empty or as the nearest legal value instead of indexing past the end of a table.
+   Returns how many bytes it changed. */
+#define FIX(p, ok, val) if (!(ok)) { *(p) = (u8)(val); n++; }
+static u8 fx_ok(u8 f) { return f == NONE || f < FX_COUNT; }
+static u16 sanitize_song(void) {
+    u16 n = 0, i; u8 r, k; fp q;
+    FIX(SR + H_TEMPO, SR[H_TEMPO] >= 40, 128)
+    FIX(SR + H_GROOVE, SR[H_GROOVE] < 16, 0)
+    FIX(SR + H_TRANSP, (s8)SR[H_TRANSP] >= -24 && (s8)SR[H_TRANSP] <= 24, 0)
+    FIX(SR + H_OUT, SR[H_OUT] <= 1, 0)
+    FIX(SR + H_PAL, SR[H_PAL] <= 2, 0)
+    FIX(SR + H_ORIENT, SR[H_ORIENT] <= 1, 0)
+    FIX(SR + H_MVOL, SR[H_MVOL] <= 15, 12)
+    FIX(SR + H_SPK, SR[H_SPK] <= 3, 0)
+    for (i = 0; i < 1024; i++) { q = SR + O_ROWS + i; FIX(q, *q == NONE || *q < 128, NONE) }
+    for (i = 0; i < 128; i++) {
+        q = CHP(i);
+        for (k = 0; k < 16; k++) {
+            FIX(q + k, q[k] == NONE || q[k] < 128, NONE)
+            FIX(q + 16 + k, (s8)q[16 + k] >= -48 && (s8)q[16 + k] <= 48, 0)
+        }
+        for (r = 0; r < 16; r++) {
+            q = PHR(i, r);
+            FIX(q, q[0] <= 96, 0)
+            FIX(q + 1, q[1] == NONE || q[1] < 32, NONE)
+            FIX(q + 2, fx_ok(q[2]), NONE)
+            FIX(q + 4, fx_ok(q[4]), NONE)
+        }
+    }
+    for (i = 0; i < 32; i++) {
+        q = INS(i);
+        for (k = 0; k < 16; k++) {
+            const Field __far *f = &IFIELDS[k]; fp b = q + f->off;
+            if (f->nib || f->min < -1) continue;                         /* pan nibbles and sweep take any value */
+            if (f->fmt == F_TBL) { FIX(b, *b == NONE || *b < 32, NONE) }
+            else { FIX(b, *b >= f->min, f->min) FIX(b, *b <= f->max, f->max) }
+        }
+        for (r = 0; r < 16; r++) {
+            q = TBR(i, r);
+            FIX(q, q[0] == NONE || q[0] <= 15, NONE)
+            FIX(q + 1, (s8)q[1] >= -48 && (s8)q[1] <= 48, 0)
+            FIX(q + 2, fx_ok(q[2]), NONE)
+            FIX(q + 4, fx_ok(q[4]), NONE)
+        }
+    }
+    for (i = 0; i < 256; i++) { q = SR + O_GRV + i; FIX(q, *q <= 15, 15) }
+    return n;
+}
+#undef FIX
+
 /* ================================================================ init and main loop */
 /* Speaker path: (L + R) >> r, cut to 8 bits with no clamping. Too much gain wraps around and
    sounds badly distorted once several channels play, so the default is 100% (r = 3). */
@@ -1442,6 +1496,7 @@ static void open_slot(u8 s) {
     u8 pal = SR[H_PAL], ori = SR[H_ORIENT], spk = SR[H_SPK], buf[128], from = slot; u16 o;
     stop_play();
     _disable(); map_slot(s); slot = s; if (!song_valid()) new_song(); _enable();
+    if (sanitize_song()) say("REPAIRED");
     SR[H_PAL] = pal; SR[H_ORIENT] = ori; SR[H_SPK] = spk;
     if (clip_valid)
         for (o = 0; o < O_UNDO - O_CLIP; o += sizeof buf) {
@@ -1476,19 +1531,19 @@ static void hw_init(void) {
     outp(0xB2, 0xC0);        /* enable VBlank + HBlank timer */
 }
 void appmain(void) {
-    u16 last_draw = 0;
+    u16 last_draw = 0; u8 repaired;
     hw_init();
     sr_seg = 0x1000; nslots = probe_slots();
     slot = song_valid() ? SR[H_SLOT] : 0;      /* slot 1 remembers the last song opened */
     if (slot >= nslots) slot = 0;
     map_slot(slot);
     if (!song_valid()) new_song();
-    if (SR[H_SPK] > 3) SR[H_SPK] = 0;
+    repaired = sanitize_song() != 0;
     apply_speaker();
     prevCh = NONE; last_note = 37; screen = SC_SONG; rng = 0xACE1; counts_dirty = 1; rng_state = 12345;
     reset_chans(); bpm = SR[H_TEMPO];
     apply_display();
-    say("START:PLAY");
+    say(repaired ? "REPAIRED" : "START:PLAY");
     draw_screen(); flush();
     outp(0x00, 0x01);
     _enable();
