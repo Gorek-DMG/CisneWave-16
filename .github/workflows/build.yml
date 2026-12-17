@@ -35,6 +35,9 @@ jobs:
       - name: Build the ROM
         run: WATCOM="$HOME/watcom" sh build.sh
 
+      - name: Test the sound driver and save repair
+        run: sh test.sh
+
       - name: Keep the ROM with this run
         uses: actions/upload-artifact@v4
         with:
