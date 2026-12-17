@@ -2,7 +2,7 @@
 
 CisneWave-16 is a music tracker for the WonderSwan, WonderSwan Color and SwanCrystal. You write songs on the console with its own buttons, using the four sound channels of the hardware, and the song is saved on the cartridge as you work.
 
-This manual covers version 0.5.
+This manual covers version 1.0.
 
 ## Contents
 
@@ -12,7 +12,7 @@ This manual covers version 0.5.
 4. [How a song is built](#4-how-a-song-is-built)
 5. [The four channels](#5-the-four-channels)
 6. [Reading the screen](#6-reading-the-screen)
-7. [The eight screens](#7-the-eight-screens)
+7. [The nine screens](#7-the-nine-screens)
 8. [Editing](#8-editing)
 9. [Playing and mixing](#9-playing-and-mixing)
 10. [Commands](#10-commands)
@@ -26,7 +26,7 @@ This manual covers version 0.5.
 
 Download `cisnewave-16.ws` from the Releases page of the CisneWave-16 repository on GitHub.
 
-**On a console.** Copy it to a flash cartridge. The ROM asks for 128 KB of save memory, which holds four songs; a cart that gives it only 32 KB still works with one song. The Nileswan gives the full 128 KB. Any WonderSwan model works. Stereo needs headphones through a headphone adapter; the built-in speaker is mono.
+**On a console.** Copy it to a flash cartridge. The ROM asks for 128 KB of save memory, which holds four songs; a cart that gives it only 32 KB still works with one song. The Nileswan gives the full 128 KB. Any WonderSwan model works; on a WonderSwan Color or SwanCrystal it runs in colour. Stereo needs headphones through a headphone adapter; the built-in speaker is mono.
 
 **In an emulator.** Open the ROM in Mednafen or ares. Your songs are kept in the emulator's save file for the ROM.
 
@@ -91,18 +91,18 @@ An instrument's TYPE decides which mode it uses. A WAVE instrument plays on any 
 
 ## 6. Reading the screen
 
-The top row is a map of the eight screens, **P S C H I T W G**: PROJECT, SONG, CHAIN, PHRASE (H), INSTR, TABLE, WAVE and GROOVE. The current one is highlighted. On the right of the same row are a play indicator and the selected channel (C1 to C4), which is the channel used for previews and for loops on CHAIN and PHRASE.
+The top row is a map of the nine screens, **P S C H I T W G O**: PROJECT, SONG, CHAIN, PHRASE (H), INSTR, TABLE, WAVE, GROOVE and SCOPE (O). The current one is highlighted. On the right of the same row are a play indicator and the selected channel (C1 to C4), which is the channel used for previews and for loops on CHAIN and PHRASE. Held vertically, the play indicator sits next to the tempo instead.
 
 The side panel (on the right when horizontal, underneath when vertical) shows:
 
 - the tempo;
 - a level meter for each channel, with MUTE or SOLO when set;
 - where you are and what the cursor is on;
-- short messages such as `NEW 00`, `A AGAIN` or `EMPTY ROW`.
+- short messages such as `NEW 00`, `A=ERASE` or `EMPTY ROW`.
 
-The PROJECT panel also shows the version of the ROM, such as `V0.6 BETA`.
+The PROJECT panel also shows the version of the ROM, such as `V1.0.0`, how many songs the cartridge holds, and whether the console is running in COLOR or MONO.
 
-## 7. The eight screens
+## 7. The nine screens
 
 The screens sit in a ring. NAV right goes to the next screen and NAV left to the previous one. NAV up and down change the number of the chain, phrase, instrument, table, wave or groove being shown.
 
@@ -116,14 +116,16 @@ NAV right follows what is under the cursor: on a song cell it opens that chain, 
 | GROOVE | 00–0F | Groove every channel starts with |
 | TRANSPOSE | −24 to +24 | Semitones added to every note except PCM drums |
 | OUTPUT | STEREO, MONO | MONO plays each channel at the same level on both sides |
-| PALETTE | NORMAL, INVERT, SOFT | Screen shades |
+| PALETTE | NORMAL, INVERT, SOFT; on a WonderSwan Color or SwanCrystal also SWAN, CRYSTAL, NIGHT, CANDY | The grey palettes work on every model. The colour palettes give text, highlights, the cursor, what is playing and the graphs their own colours. A song set to a colour palette shows in NORMAL on a mono WonderSwan |
 | ORIENT | HORIZ, VERT | How you hold the console |
-| VOLUME | 0–F | Master volume |
+| VOLUME | 0–F | Master volume. Without headphones, values above C play as C, because the built-in speaker distorts above that with every channel at full volume |
 | SPEAKER | 100%, 200%, 400%, 800% | Built-in speaker gain. Keep 100% (see [Sound output](#13-sound-output)) |
 | SONG | 1 to 4 | Which of the four songs you are working on. Hold A and press left or right to switch. Switching is instant and keeps every song as it is; an empty slot opens as a new empty song. The clipboard comes along, so you can copy a phrase or chain from one song and paste it into another. On a 32 KB cart this reads 1 OF 1 |
-| CLEAR ALL | Tap A twice | Erases the current song's chains and phrases. Keeps instruments, tables, grooves and waves. It can't be undone |
+| NAME | 8 characters | The song's name, shown here and on the SONG screen. Press left or right to pick a character, hold A and press left or right to change it (up and down jump ten), B + A to clear it |
+| COPY TO | SONG 1 to 4 | Copies the whole current song, name and settings included, over another slot. Choose the slot with A + left or right, then tap A twice: the first tap shows `A=COPY` |
+| CLEAR ALL | Tap A twice | Erases the current song's chains and phrases. Keeps instruments, tables, grooves and waves. The first tap shows `A=ERASE`; the second, within about two and a half seconds, erases. It can't be undone |
 
-Below the fields, MEMORY counts the chains, phrases and tables in use.
+Below the fields, CHAINS, PHRASES and TABLES count how many are in use.
 
 ### SONG
 
@@ -215,6 +217,10 @@ The 16 waves start as:
 
 Up to 16 tick counts (1–F). Each phrase step takes the next count and the pattern repeats from the top at the first 0. Groove 00 is 6 6 (straight sixteenths), 01 is 7 5 and 02 is 8 4 (two strengths of swing). The others start as 6 6. Use the PROJECT GROOVE field to set the starting groove, and the G command to switch a channel mid-song.
 
+### SCOPE
+
+The four channels side by side, live: each lane draws the 32 samples its channel is playing, scaled by its level, with the note and instrument above. WAVE 2 shows the drum sample as it plays, WAVE 4 the noise. Nothing here is edited; it is for watching and for checking that each channel does what you expect. Start still plays and stops.
+
 ## 8. Editing
 
 | To | Do |
@@ -223,7 +229,7 @@ Up to 16 tick counts (1–F). Each phrase step takes the next count and the patt
 | Make a new chain, phrase, instrument or table | Tap A twice. It takes the first unused number |
 | Change a value | Hold A and press CURSOR: left and right by 1, up and down by a bigger step (16 for hex numbers, an octave for notes) |
 | Delete | B + A |
-| Listen | Tap B on PHRASE, INSTR, TABLE or WAVE |
+| Listen | Tap B on PHRASE, INSTR, TABLE or WAVE. While the song is stopped you also hear a note whenever you write or change it, change its instrument, or change a field on INSTR |
 | Choose the preview channel | B + CURSOR left or right (WAVE 1 to 4) |
 | Page up or down | B + CURSOR up or down |
 | Select a block | B + NAV up. Do it again to select the whole screen |
@@ -315,8 +321,9 @@ The slot number is optional and defaults to 1. A save made from JSON files repla
 
 - **Headphones** give stereo and the full range. Panning (PAN LEFT/RIGHT, O) is only heard on headphones.
 - **The built-in speaker** is mono and small. Set OUTPUT to MONO if a part is panned hard to one side, so it isn't quieter on the speaker.
-- **SPEAKER gain (console only).** The speaker adds left and right and keeps 8 bits without limiting, so a loud mix at high gain wraps around and distorts badly. The default, 100%, never distorts. Raise it only for quiet songs with few channels.
-- **24K PCM** needs the Color's sound DMA. On every model CisneWave-16 currently feeds samples at 12 kHz, so 24K samples skip every other byte.
+- **SPEAKER gain.** The speaker adds left and right and keeps 8 bits without limiting, so a loud mix at high gain wraps around and distorts badly. Keep the default, 100%.
+- **Volume on the speaker.** Even at 100%, the small speaker itself distorts when all four channels play at full volume with VOLUME above C (tested on a SwanCrystal). So without headphones CisneWave-16 plays VOLUME D, E and F as C; with headphones the whole range works. Raise it only for quiet songs with few channels.
+- **The drum kit** on a WonderSwan Color or SwanCrystal is played by the sound DMA, at exactly 4, 6, 12 or 24 kHz and with every sample. On the mono WonderSwan the CPU feeds it at 12 kHz, so 24K samples skip every other byte and sound a little rougher.
 
 ## 14. Troubleshooting
 
@@ -327,7 +334,7 @@ The slot number is optional and defaults to 1. A save made from JSON files repla
 | A note is silent | NOISE instruments only sound on WAVE 4 and PCM only on WAVE 2. Check the instrument's VOLUME, PAN and SUSTAIN, and whether the channel shows M |
 | A phrase loops on the wrong channel | Pick the channel with B + CURSOR left or right before pressing Start |
 | High notes sound out of tune | The hardware divider loses resolution above about C-7. The PHRASE panel shows the error in cents |
-| Distortion on the console speaker | PROJECT SPEAKER back to 100%, or turn some parts down |
+| Distortion on the console speaker | PROJECT SPEAKER back to 100%. If it still distorts, turn some instruments or channels down: VOLUME is already held at C on the speaker |
 | The song isn't kept after a restart | The cartridge or emulator needs save memory for the ROM. Check its settings and the save file's name |
 | The screen says REPAIRED when a song opens | The save had damaged data, for example after the cart's battery ran flat. CisneWave-16 put every value back into range so the song can't hang the console. Check the song and make a backup |
 | SONG shows 1 OF 1 | The cart gives the ROM only 32 KB of save memory, enough for one song |

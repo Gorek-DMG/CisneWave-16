@@ -1,7 +1,7 @@
 # CisneWave-16 - Copyright (C) 2026 Gorek-DMG
 # SPDX-License-Identifier: GPL-3.0-or-later
 import sys
-def build(code_path, out_path, data_bank=None, rom_banks=8, save=0x03, color=0, flags=0x04):
+def build(code_path, out_path, data_bank=None, rom_banks=8, save=0x03, color=1, flags=0x04):
     code = open(code_path,'rb').read()
     assert len(code) <= 0xFFF0, f'code too big: {len(code)}'
     bank = bytearray(b'\xff'*0x10000)

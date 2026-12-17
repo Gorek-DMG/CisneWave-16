@@ -12,7 +12,7 @@ extern unsigned short host_pcm_start;   /* last PCM sample offset written by the
 #define FP_SEG(p) 0
 static inline int outp(unsigned port, int v) { host_port[port & 0xFF] = (unsigned char)v; return v; }
 static inline unsigned outpw(unsigned port, unsigned v) { host_port[port & 0xFF] = (unsigned char)v; host_port[(port + 1) & 0xFF] = (unsigned char)(v >> 8); return v; }
-static inline int inp(unsigned port) { (void)port; return 0; }
+static inline int inp(unsigned port) { return (port & 0xFF) == 0x91 ? 0x80 : 0; }   /* headphones in: full volume range */
 static inline void _disable(void) {}
 static inline void _enable(void) {}
 #define cpu_halt() ((void)0)

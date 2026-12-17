@@ -1,5 +1,27 @@
 # Changelog
 
+## v1.0.0 – 17 December 2026
+
+The first stable release, tested on a SwanCrystal with a Nileswan.
+
+- Without headphones, VOLUME above C plays as C: with every channel at full volume the built-in speaker distorts above that.
+- The PROJECT screen shows V1.0.0.
+
+Everything since v0.4.0, in short: four songs per cartridge with names, copy and clear; colour palettes and sound DMA drums on the WonderSwan Color and SwanCrystal; the live SCOPE screen; damaged saves repaired instead of hanging; notes heard as you edit them; a sound driver test on every build; and a guide for changing the code in `AGENTS.md`.
+
+## v0.7.0-beta – 17 December 2026
+
+- Colour on the WonderSwan Color and SwanCrystal: four colour palettes, SWAN, CRYSTAL, NIGHT and CANDY, next to the three grey ones.
+- On the Color and SwanCrystal the drum kit is played by the sound DMA, at the exact rate and with every sample, 24 kHz included.
+- New SCOPE screen: the four channels' waveforms, live.
+- Songs can have a name (PROJECT > NAME), shown on the SONG screen.
+- PROJECT > COPY TO copies the whole song over another slot.
+- CLEAR ALL and COPY TO ask with `A=ERASE` and `A=COPY` before doing anything.
+- While stopped, changing a note's instrument or any instrument field plays the note, as writing a note already did.
+- `tools/json2sav.py` keeps the song name and the colour palettes.
+- The ROM header now says the game supports colour.
+- `build.sh mono` builds a test ROM that behaves like a mono WonderSwan.
+
 ## v0.6.0-beta – 17 December 2026
 
 - A damaged save no longer risks hanging the console. Every value of a song is checked when it is opened and brought back into range, and the screen says REPAIRED when something was fixed.

@@ -87,12 +87,16 @@ def fxb(f, v, v1):
         if not n: return 0xFF, 0
         return FX.index(n), ((int(v) & 15) << 4) if f == 'V' else int(v) & 255
     return FX.index(f), int(v) & 255
+NAMEC = ' ABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789-.!?'   # characters a song name can hold
+
 def json_to_sav(o):
     if o.get('app') not in ('cisnewave-16', 'wonder-sound-dj', 'cisne'): raise SystemExit('not a CisneWave-16 song')
     v1 = o.get('v') == 1
     b = blank_image()
     b[5] = max(40, min(255, o.get('tempo', 128))); b[6] = o.get('groove', 0) & 15; b[7] = o.get('transpose', 0) & 0xFF
-    b[8] = o.get('out', 0) & 1; b[9] = o.get('pal', 0) % 3; b[10] = o.get('orient', 0) & 1; b[11] = o.get('mvol', 12) & 15; b[12] = o.get('spk', 0) & 3
+    b[8] = o.get('out', 0) & 1; b[9] = o.get('pal', 0) % 7; b[10] = o.get('orient', 0) & 1; b[11] = o.get('mvol', 12) & 15; b[12] = o.get('spk', 0) & 3
+    name = ''.join(c for c in str(o.get('name', '')).upper() if c in NAMEC)[:8]
+    b[14:22] = name.ljust(8).encode('ascii') if name else bytes(8)
     for r in o.get('rows', []):
         for c in range(4): b[ROWS+r[0]*4+c] = 0xFF if r[c+1] < 0 else r[c+1]
     for k, st in o.get('chains', {}).items():
@@ -115,6 +119,8 @@ def sav_to_json(b):
     s8 = lambda v: v - 256 if v > 127 else v
     o = dict(app='cisnewave-16', v=3, tempo=b[5], groove=b[6], transpose=s8(b[7]), out=b[8], pal=b[9], orient=b[10], mvol=b[11], spk=b[12] & 3,
              rows=[], chains={}, phrases={}, tables={}, instr=[], grooves=[], waves=[])
+    name = bytes(c for c in b[14:22] if c).decode('ascii', 'replace').rstrip()
+    if name: o['name'] = name
     for r in range(256):
         cells = [-1 if b[ROWS+r*4+c] == 0xFF else b[ROWS+r*4+c] for c in range(4)]
         if any(c >= 0 for c in cells): o['rows'].append([r]+cells)

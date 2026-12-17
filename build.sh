@@ -11,11 +11,13 @@ case "$(uname -s)" in
 esac
 export WATCOM PATH=$WBIN:$PATH INCLUDE=$WATCOM/h
 # ./build.sh profile  -> build/cisnewave-16-profile.ws, writes CPU use to the end of SRAM
-DEF=""; OUT=cisnewave-16
-if [ "$1" = profile ]; then DEF="-dPROFILE"; OUT=cisnewave-16-profile; fi
+# ./build.sh mono     -> build/cisnewave-16-mono.ws, ignores colour hardware (Mednafen always emulates a Color)
+DEF=""; ASMDEF=""; OUT=cisnewave-16
+if [ "$1" = profile ]; then DEF="-dPROFILE"; ASMDEF="-DPROFILE"; OUT=cisnewave-16-profile; fi
+if [ "$1" = mono ]; then DEF="-dFORCE_MONO"; OUT=cisnewave-16-mono; fi     # test build: acts as a mono WonderSwan
 mkdir -p build
 python3 tools/gen.py      # build/tables.h + build/data.bin (blank song + PCM kit)
-nasm -f obj ${DEF:+-DPROFILE} src/crt0.asm -o build/crt0.obj
+nasm -f obj $ASMDEF src/crt0.asm -o build/crt0.obj
 wcc -1 -mc -s -zl -zc -ox -zq -w3 $DEF -i=build src/cisnewave.c -fo=build/cisnewave.obj
 cat > build/link.lnk << 'L'
 format raw bin

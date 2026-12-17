@@ -47,8 +47,11 @@ static u16 sr_seg;                 /* SRAM segment of the current song slot */
 #define H_MVOL 11
 #define H_SPK 12
 #define H_SLOT 13                  /* slot 1 header only: the slot to open at power-on */
+#define H_NAME 14                  /* 8 characters, 0 or space for blank */
+#define NAME_LEN 8
 #define MAX_SLOTS 4
-#define VERSION "V0.6 BETA"       /* shown on PROJECT; update for every release (10 characters at most) */
+#define SPEAKER_MAX_VOL 12          /* on a SwanCrystal the built-in speaker distorts above VOLUME C with every channel at full */
+#define VERSION "V1.0.0"       /* shown on PROJECT; update for every release (10 characters at most) */
 
 #define ROWP(r)  (SR + O_ROWS + ((u16)(r) << 2))
 #define CHP(c)   (SR + O_CHN + ((u16)(c) << 5))
@@ -61,14 +64,14 @@ static u16 sr_seg;                 /* SRAM segment of the current song slot */
 
 enum { I_TYPE, I_WAVE, I_VOL, I_ATK, I_DEC, I_SUS, I_PAN, I_TBL, I_TSPD, I_ANIM, I_ASPD, I_SWP, I_SWT, I_TAP, I_RATE };
 enum { FX_A, FX_C, FX_D, FX_E, FX_G, FX_H, FX_K, FX_L, FX_N, FX_O, FX_P, FX_R, FX_S, FX_T, FX_V, FX_W, FX_F, FX_B, FX_COUNT };
-enum { SC_PROJ, SC_SONG, SC_CHAIN, SC_PHR, SC_INS, SC_TBL, SC_WAV, SC_GRV };
+enum { SC_PROJ, SC_SONG, SC_CHAIN, SC_PHR, SC_INS, SC_TBL, SC_WAV, SC_GRV, SC_SCOPE, SC_COUNT };
 enum { P_TXT = 0, P_DIM = 1, P_HI = 2, P_CUR = 3, P_PLAY = 8, P_GRAPH = 9, P_GRID = 10, P_SEL = 11 };
 
 static const char FXL[] = "ACDEGHKLNOPRSTVWFB";       /* stored index order; F and B added in v0.3 */
 static const u8 FX_ALPHA[FX_COUNT] = { FX_A, FX_B, FX_C, FX_D, FX_E, FX_F, FX_G, FX_H, FX_K, FX_L, FX_N, FX_O, FX_P, FX_R, FX_S, FX_T, FX_V, FX_W };
 static const char HEXC[] = "0123456789ABCDEF";
 static const char NOTEPC[] = "C-C#D-D#E-F-F#G-G#A-A#B-";
-static const char SCRL[] = "PSCHITWG";
+static const char SCRL[] = "PSCHITWGO";
 
 extern unsigned get_cs(void);
 #ifndef HOST_TRACE
@@ -82,6 +85,8 @@ extern void hblank_isr(void);
 volatile u16 frame_count;
 volatile u8 pcm_on, pcm_frac, tick_pending, in_tick;
 volatile u16 pcm_off, pcm_end, pcm_step, bpm, tick_acc;
+static u8 is_color;                       /* WonderSwan Color or SwanCrystal: colour mode is on */
+static u8 scope_ok;                       /* SCOPE tiles are current (they share tiles with the WAVE graph) */
 
 /* ================================================================ helpers */
 static void bset(fp d, u8 v, u16 n) { while (n--) *d++ = v; }
@@ -200,9 +205,20 @@ static u8 is_muted(u8 c) {
 }
 static u16 reg_for(s16 p) { return REG[clamps(p, 0, 2047)]; }
 
+/* WonderSwan Color and SwanCrystal play the drum kit through sound DMA, at the exact rate and with
+   every sample; the mono WonderSwan feeds it from the HBlank interrupt (pcm_on and friends). */
+static void sdma_stop(void) { if (is_color) outp(0x52, 0); }
+static void sdma_start(u16 off, u16 len, u8 rate) {
+    u32 a = 0x20000UL + off;                     /* the ROM data bank as the CPU sees it (port $C2) */
+    outp(0x52, 0);
+    outp(0x4A, (u8)a); outp(0x4B, (u8)(a >> 8)); outp(0x4C, (u8)(a >> 16));
+    outp(0x4E, (u8)len); outp(0x4F, (u8)(len >> 8)); outp(0x50, 0);
+    outp(0x52, (u8)(0x80 | (rate & 3)));        /* enable, increment, to channel 2, one shot */
+}
+static u8 pcm_live(void) { return is_color ? (u8)(inp(0x52) & 0x80) : pcm_on; }
 static void silence(u8 c) {
     hwctrl &= (u8)~(1 << c);
-    if (c == 1) { hwctrl &= (u8)~0x20; pcm_on = 0; }
+    if (c == 1) { hwctrl &= (u8)~0x20; pcm_on = 0; sdma_stop(); }
     if (c == 2) { hwctrl &= (u8)~0x40; sweepOn = 0; }
     if (c == 3) { hwctrl &= (u8)~0x80; noiseOn = 0; }
     outp(0x88 + c, 0);
@@ -361,6 +377,7 @@ static void voice_tick(Chan *h, u8 c) {
         else { hwctrl &= (u8)~0x80; noiseOn = 0; }
     }
     mv = SR[H_MVOL];
+    if (mv > SPEAKER_MAX_VOL && !(inp(0x91) & 0x80)) mv = SPEAKER_MAX_VOL;   /* no headphones: keep the speaker clean */
     if (typ == 2) {
         u8 vv = 0, side;
         hwctrl |= 0x20;
@@ -370,7 +387,8 @@ static void voice_tick(Chan *h, u8 c) {
             if (k < 8) {
                 static const u16 STEPS[4] = { 0x0055, 0x0080, 0x0100, 0x0200 };
                 pcm_off = KIT_OFF[k]; pcm_end = KIT_OFF[k] + KIT_LEN[k]; pcm_step = STEPS[I[I_RATE] & 3]; pcm_frac = 0; pcm_on = 1;
-            } else pcm_on = 0;
+                if (is_color) { pcm_on = 0; sdma_start(KIT_OFF[k], KIT_LEN[k], I[I_RATE]); }
+            } else { pcm_on = 0; sdma_stop(); }
             _enable();
         }
         if (!mute && mv) {
@@ -378,7 +396,7 @@ static void voice_tick(Chan *h, u8 c) {
             side = h->pr; if (side) vv |= (side < 8 || v < 8 || mv < 8) ? 0x02 : 0x01;
         }
         outp(0x94, vv);
-        h->meter = (pcm_on && !mute) ? v : 0;
+        h->meter = (pcm_live() && !mute) ? v : 0;
     } else {
         fp src;
         if (c == 1) hwctrl &= (u8)~0x20;
@@ -477,7 +495,7 @@ static u8 i_idx, i_row;
 static u8 t_idx, t_row, t_col;
 static u8 w_idx, w_pos, w_row, w_gen, w_op;
 static u8 g_idx, g_row;
-static u8 pr_row;
+static u8 pr_row, name_pos, copy_to;
 static u8 last_chain, last_phrase, last_note, last_ins, last_fx, last_table;
 static u8 sel_on, sel_screen, sel_item, sel_r, sel_f;
 static u8 clip_type, clip_valid, clip_rows, clip_cols, clip_f0;
@@ -521,7 +539,7 @@ static u8 vert, COLS, ROWS, st_x, st_y, info_x, info_y, info_rows, msg_x, msg_y,
 static u16 tm[504], lastm[504];
 static void sync_layout(void) {
     vert = SR[H_ORIENT] ? 1 : 0;
-    if (vert) { COLS = 18; ROWS = 28; st_x = 0; st_y = 19; info_x = 9; info_y = 19; info_rows = 9; msg_x = 0; msg_y = 26; play_x = 16; }
+    if (vert) { COLS = 18; ROWS = 28; st_x = 0; st_y = 19; info_x = 9; info_y = 19; info_rows = 9; msg_x = 0; msg_y = 26; play_x = 8; }
     else { COLS = 28; ROWS = 18; st_x = 18; st_y = 2; info_x = 18; info_y = 9; info_rows = 8; msg_x = 18; msg_y = 17; play_x = 24; }
 }
 static void tclear(void) { u16 k; for (k = 0; k < 504; k++) tm[k] = ' '; }
@@ -577,18 +595,48 @@ static void build_font(void) {
 }
 static const u8 LUTS[3][5] = { { 0, 4, 8, 12, 15 }, { 15, 11, 7, 3, 0 }, { 2, 5, 8, 11, 14 } };
 static void set_pal(u8 p, u8 c0, u8 c1, u8 c2, u8 c3) { outpw(0x20 + p * 2, c0 | (c1 << 4) | (c2 << 8) | (c3 << 12)); }
+#define NPAL 7                            /* palettes: 3 grey (any model) + 4 colour (Color and SwanCrystal) */
+#define PAL_MAX (is_color ? NPAL - 1 : 2)
+/* The eight screen palettes in use and, for each, which shade of the LUT its colours 0-3 take. */
+static const u8 PIDX[8] = { P_TXT, P_DIM, P_HI, P_CUR, P_PLAY, P_GRAPH, P_GRID, P_SEL };
+static const u8 MONO[8][4] = { { 0, 3, 0, 0 }, { 0, 2, 0, 0 }, { 0, 4, 0, 0 }, { 4, 0, 0, 0 }, { 0, 4, 0, 0 }, { 1, 2, 3, 4 }, { 0, 1, 0, 0 }, { 1, 4, 0, 0 } };
+/* Colour themes, RGB444, in PIDX order: text, dim, highlight, cursor, playing, graph, grid, selection. */
+static const u16 THEME[4][8][4] = {
+    {   /* SWAN: cream, navy ink, coral */
+        { 0xFEC, 0x237 }, { 0xFEC, 0x99B }, { 0xFEC, 0xE64 }, { 0xE64, 0xFFE }, { 0xFEC, 0x199 },
+        { 0xEDB, 0x69C, 0x249, 0xE64 }, { 0xFEC, 0xDCB }, { 0xCDE, 0x237 } },
+    {   /* CRYSTAL: ice, deep blue, cyan */
+        { 0xDFF, 0x147 }, { 0xDFF, 0x69B }, { 0xDFF, 0x0AD }, { 0x147, 0xFFF }, { 0xDFF, 0x08F },
+        { 0xCEF, 0x5BE, 0x16A, 0xE48 }, { 0xDFF, 0xADE }, { 0x8DF, 0x147 } },
+    {   /* NIGHT: black, phosphor green, amber */
+        { 0x112, 0x5E7 }, { 0x112, 0x374 }, { 0x112, 0xFA2 }, { 0xFA2, 0x112 }, { 0x112, 0xFD6 },
+        { 0x223, 0xA61, 0xFA2, 0x5E7 }, { 0x112, 0x243 }, { 0x364, 0xCFC } },
+    {   /* CANDY: pale pink, plum, pink and mint */
+        { 0xFEF, 0x638 }, { 0xFEF, 0xB8C }, { 0xFEF, 0xF5A }, { 0xF5A, 0xFFF }, { 0xFEF, 0x3B9 },
+        { 0xEDF, 0x8EC, 0xF7C, 0x638 }, { 0xFEF, 0xDBE }, { 0xCED, 0x638 } },
+};
 static void apply_display(void) {
-    const u8 __far *L = LUTS[SR[H_PAL] % 3];
+    u8 pal = SR[H_PAL] > PAL_MAX ? 0 : SR[H_PAL], i, k2;
+    const u8 __far *L = LUTS[pal < 3 ? pal : 0];
     u16 k;
-    outp(0x1C, L[0] | (L[1] << 4)); outp(0x1D, L[2] | (L[3] << 4)); outp(0x1E, L[4]); outp(0x1F, 0);
-    set_pal(P_TXT, 0, 3, 0, 0); set_pal(P_DIM, 0, 2, 0, 0); set_pal(P_HI, 0, 4, 0, 0); set_pal(P_CUR, 4, 0, 0, 0);
-    set_pal(P_PLAY, 0, 4, 0, 0); set_pal(P_GRAPH, 1, 2, 3, 4); set_pal(P_GRID, 0, 1, 0, 0); set_pal(P_SEL, 1, 4, 0, 0);
+    if (is_color) {           /* colour RAM at 0xFE00: 16 palettes x 16 colours, 4 used in 2bpp mode */
+        u16 __far *cram = (u16 __far *)MK_FP(0, 0xFE00);
+        for (i = 0; i < 8; i++) for (k2 = 0; k2 < 4; k2++) {
+            u16 c;
+            if (pal >= 3) c = THEME[pal - 3][i][k2];
+            else { u8 g = (u8)(15 - L[MONO[i][k2]]); c = (u16)(g * 0x111); }
+            cram[PIDX[i] * 16 + k2] = c;
+        }
+    } else {
+        outp(0x1C, L[0] | (L[1] << 4)); outp(0x1D, L[2] | (L[3] << 4)); outp(0x1E, L[4]); outp(0x1F, 0);
+        for (i = 0; i < 8; i++) set_pal(PIDX[i], MONO[i][0], MONO[i][1], MONO[i][2], MONO[i][3]);
+    }
     outp(0x01, 0);
     sync_layout();
     for (k = 0; k < 1024; k++) MAP[k] = ' ';
     for (k = 0; k < 504; k++) lastm[k] = 0xFFFF;
     outp(0x15, vert ? 0x02 : 0x04);
-    redraw = 1;
+    scope_ok = 0; redraw = 1;
 }
 
 /* ---- pixel tiles: wave graph (256..415) and instrument preview (416..460) ---- */
@@ -596,6 +644,7 @@ static u8 gcache[32], gflags[32], gvalid, gwave, gvert;
 static u8 pcache[16], pvalid, pwave, pvert;
 static void draw_graph(u8 w, u8 curpos, u8 cur_on, u8 s0, u8 s1, u8 sel) {
     u8 tx, ty, i, full = !gvalid || gwave != w || gvert != vert;
+    scope_ok = 0;
     gvalid = 1; gwave = w; gvert = vert;
     for (tx = 0; tx < 16; tx++) {
         u8 a = (u8)(tx * 2), changed = full;
@@ -831,17 +880,21 @@ static const Field IFIELDS[16] = {
     { "NOISE", I_TAP, 0, 0, 7, 1, 1, F_HEX1, 2 },  { "PCM RATE", I_RATE, 0, 0, 3, 1, 1, F_RATE, 4 },
 };
 static void open_slot(u8 s);
-static const Field PFIELDS[10] = {
+static void copy_song(u8 to);
+static void audition(void);
+static const char NAMEC[] = " ABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789-.!?";
+static const Field PFIELDS[12] = {
     { "TEMPO", H_TEMPO, 0, 40, 255, 10, 0, F_DEC, 0 }, { "GROOVE", H_GROOVE, 0, 0, 15, 4, 0, F_HEX2, 0 },
     { "TRANSPOSE", H_TRANSP, 0, -24, 24, 12, 0, F_SGN2, 0 }, { "OUTPUT", H_OUT, 0, 0, 1, 1, 1, F_OUT, 0 },
     { "PALETTE", H_PAL, 0, 0, 2, 1, 1, F_PAL, 0 }, { "ORIENT", H_ORIENT, 0, 0, 1, 1, 1, F_ORI, 0 },
     { "VOLUME", H_MVOL, 0, 0, 15, 4, 0, F_HEX1, 0 }, { "SPEAKER", H_SPK, 0, 0, 3, 1, 1, F_SPK, 0 },
-    { "SONG", 0, 0, 0, 0, 0, 0, 0, 0 }, { "CLEAR ALL", 0, 0, 0, 0, 0, 0, 0, 0 },
+    { "SONG", 0, 0, 0, 0, 0, 0, 0, 0 }, { "NAME", 0, 0, 0, 0, 0, 0, 0, 0 },
+    { "COPY TO", 0, 0, 0, 0, 0, 0, 0, 0 }, { "CLEAR ALL", 0, 0, 0, 0, 0, 0, 0, 0 },
 };
 static const char TYPEN[3][6] = { "WAVE", "NOISE", "PCM" };
 static const char RATEN[4][4] = { "4K", "6K", "12K", "24K" };
 static const char OUTN[2][7] = { "STEREO", "MONO" };
-static const char PALN[3][7] = { "NORMAL", "INVERT", "SOFT" };
+static const char PALN[NPAL][8] = { "NORMAL", "INVERT", "SOFT", "SWAN", "CRYSTAL", "NIGHT", "CANDY" };
 static const char ORIN[2][6] = { "HORIZ", "VERT" };
 static const char SPKN[4][5] = { "100%", "200%", "400%", "800%" };
 static s16 fget(fp base, const Field __far *f) {
@@ -869,7 +922,7 @@ static cstr ffmt(const Field __far *f, s16 v) {
     case F_RATE: return RATEN[v];
     case F_DEC: return fdec((u16)v, 1);
     case F_OUT: return OUTN[v];
-    case F_PAL: return PALN[v];
+    case F_PAL: return PALN[v < NPAL ? v : 0];
     case F_ORI: return ORIN[v];
     case F_SPK: return SPKN[v & 3];
     }
@@ -905,8 +958,8 @@ static u8 playing_at(u8 kind, u8 idx, u8 row) {
 }
 static void draw_top(void) {
     u8 i; char b[2];
-    for (i = 0; i < 8; i++) { b[0] = SCRL[i]; b[1] = 0; put((u8)(i * 2), 0, b, screen == i ? P_CUR : P_DIM); }
-    putc8(play_x, 0, playing ? '\x01' : '\x02', playing ? P_PLAY : P_DIM);
+    for (i = 0; i < SC_COUNT; i++) { b[0] = SCRL[i]; b[1] = 0; put((u8)(i * 2), 0, b, screen == i ? P_CUR : P_DIM); }
+    putc8(play_x, vert ? st_y : 0, playing ? '\x01' : '\x02', playing ? P_PLAY : P_DIM);
     if (vert) putc8(17, 0, (char)('1' + ctx), P_HI); else { putc8(26, 0, 'C', P_HI); putc8(27, 0, (char)('1' + ctx), P_HI); }
 }
 static void draw_status(void) {
@@ -940,7 +993,8 @@ static void draw_song(void) {
         }
     }
     update_counts();
-    info(0, "SONG", P_HI); info(1, fcat("WAVE ", fdec(s_col + 1, 1)), P_TXT);
+    { u8 k, any = 0; char nm[NAME_LEN + 1]; for (k = 0; k < NAME_LEN; k++) { u8 ch = SR[H_NAME + k]; nm[k] = ch ? (char)ch : ' '; if (ch > ' ') any = 1; } nm[NAME_LEN] = 0; info(0, any ? nm : "SONG", P_HI); }
+    info(1, fcat("WAVE ", fdec(s_col + 1, 1)), P_TXT);
     info(2, CHD[s_col][0], P_DIM); info(3, CHD[s_col][1], P_DIM);
     info(5, "CHAINS", P_DIM); info(6, fcat(fdec(n_chains, 3), "/128"), P_TXT);
 }
@@ -1062,19 +1116,95 @@ static void draw_groove(void) {
 static void draw_project(void) {
     u8 i;
     put(0, 1, "PROJECT", P_HI);
-    for (i = 0; i < 10; i++) {
+    for (i = 0; i < 12; i++) {
         const Field __far *f = &PFIELDS[i]; u8 cur = pr_row == i, y = (u8)(2 + i);
         if (i == 8) { put(0, y, f->label, cur ? P_HI : P_TXT); cell(10, y, fcat(fcat(fdec(slot + 1, 1), " OF "), fdec(nslots, 1)), cur, 0, P_TXT); }
-        else if (i >= 9) cell(0, y, f->label, cur, 0, P_TXT);
+        else if (i == 9) {
+            u8 k;
+            put(0, y, f->label, cur ? P_HI : P_TXT);
+            for (k = 0; k < NAME_LEN; k++) { u8 ch = SR[H_NAME + k]; putc8((u8)(10 + k), y, ch ? (char)ch : ' ', cur && name_pos == k ? P_CUR : cur ? P_HI : P_TXT); }
+        }
+        else if (i == 10) { put(0, y, f->label, cur ? P_HI : P_TXT); cell(10, y, nslots > 1 ? fcat("SONG ", fdec(copy_to + 1, 1)) : "--", cur, 0, P_TXT); }
+        else if (i == 11) cell(0, y, f->label, cur, 0, P_TXT);
         else { put(0, y, f->label, cur ? P_HI : P_TXT); cell(10, y, ffmt(f, fget(SR, f)), cur, 0, P_TXT); }
     }
     update_counts();
-    put(0, 12, "MEMORY", P_DIM);
-    put(0, 13, "CHAINS", P_DIM); put(10, 13, fcat(fdec(n_chains, 3), "/128"), P_TXT);
-    put(0, 14, "PHRASES", P_DIM); put(10, 14, fcat(fdec(n_phrases, 3), "/128"), P_TXT);
-    put(0, 15, "TABLES", P_DIM); put(10, 15, fcat(fdec(n_tables, 3), "/32"), P_TXT);
-    put(0, 16, "SRAM", P_DIM); put(10, 16, "21568 B", P_TXT);
-    info(0, "CISNE", P_HI); info(1, "WAVE-16", P_HI); info(2, VERSION, P_DIM); info(4, nslots > 1 ? fcat(fdec(nslots, 1), " SONGS") : "ONE SONG", P_DIM);
+    put(0, 14, "CHAINS", P_DIM); put(10, 14, fcat(fdec(n_chains, 3), "/128"), P_TXT);
+    put(0, 15, "PHRASES", P_DIM); put(10, 15, fcat(fdec(n_phrases, 3), "/128"), P_TXT);
+    put(0, 16, "TABLES", P_DIM); put(10, 16, fcat(fdec(n_tables, 3), "/32"), P_TXT);
+    info(0, "CISNE", P_HI); info(1, "WAVE-16", P_HI); info(3, VERSION, P_DIM); info(4, nslots > 1 ? fcat(fdec(nslots, 1), " SONGS") : "ONE SONG", P_DIM); info(5, is_color ? "COLOR" : "MONO", P_DIM);
+}
+/* ---- SCOPE: each channel's live waveform, 64 x 32 px, drawn into the wave-graph tiles 256..383 ----
+   A lane is redrawn only when its samples or level change, so a held note costs almost nothing. */
+static u16 scope_rng;
+static u8 lane_sig[4][33], tile_sig[4][32][2], scope_half;
+static void draw_scope(void) {
+    u8 c, n, tx, ty, y, smp[32], lo[32], hi[32];
+#ifdef PROFILE
+    u16 tg = 0, tt = 0, tq;
+#endif
+    for (c = 0; c < 4; c++) {
+        Chan *h = &CH[c];
+        u8 lx = (u8)((c & 1) * 9), ly = (u8)(2 + (c >> 1) * 7), amp = (playing || prevCh == c) ? h->meter : 0, changed = !scope_ok;
+        u16 base = (u16)(256 + c * 32);
+#ifdef PROFILE
+        tq = prof_lines;
+#endif
+        if (c == 3 && noiseOn && amp) for (n = 0; n < 32; n++) { scope_rng = (u16)(scope_rng * 75 + 74); smp[n] = (u8)((scope_rng & 0x400) ? 15 : 0); }
+        else if (c == 1 && (hwctrl & 0x20)) {          /* PCM: 128 samples from where playback is now, one in four */
+            u16 off = pcm_off; u8 live = pcm_on;
+            if (is_color) { u32 a = inp(0x4A) | ((u32)inp(0x4B) << 8) | ((u32)(inp(0x4C) & 15) << 16); live = (u8)(inp(0x52) & 0x80); off = (u16)(a - 0x20000UL); }
+            for (n = 0; n < 32; n++) smp[n] = live ? (u8)(DBK[(u16)(off + n * 4)] >> 4) : 8;
+        }
+        else for (n = 0; n < 32; n++) { u8 b = WAVERAM[(c << 4) + (n >> 1)]; smp[n] = (u8)((n & 1) ? b >> 4 : b & 15); }
+        if (scope_ok && (c >> 1) != scope_half) goto labels;   /* the two rows of lanes take turns, halving the work */
+        if (lane_sig[c][32] != amp) { lane_sig[c][32] = amp; changed = 1; }
+        for (n = 0; n < 32; n++) if (lane_sig[c][n] != smp[n]) { lane_sig[c][n] = smp[n]; changed = 1; }
+#ifdef PROFILE
+        tg += prof_lines - tq; tq = prof_lines;
+#endif
+        if (changed) {
+            u8 prev = 0;
+            for (n = 0; n < 32; n++) {                  /* centred on the middle line, scaled by the channel's level */
+                s16 v = 16 + (((s16)smp[n] * 2 - 15) * (s16)amp) / 15;
+                u8 py = (u8)clamps(31 - v, 0, 31), a = n ? prev : py;
+                lo[n] = a < py ? a : py; hi[n] = a < py ? py : a; prev = py;
+            }
+            for (tx = 0; tx < 8; tx++) for (ty = 0; ty < 4; ty++) {
+                u8 n0 = (u8)(tx * 4), y0 = (u8)(ty * 8), k, sum = 0, orv = 0, t = (u8)(ty * 8 + tx);
+                u8 cmin = lo[n0], cmax = hi[n0];
+                for (k = 1; k < 4; k++) { if (lo[n0 + k] < cmin) cmin = lo[n0 + k]; if (hi[n0 + k] > cmax) cmax = hi[n0 + k]; }
+                if ((cmax < y0 || cmin > y0 + 7) && scope_ok && !tile_sig[c][t][1]) continue;   /* empty now and before */
+                for (y = 0; y < 8; y++) lp1[y] = 0;
+                for (k = 0; k < 4; k++) {               /* each sample is two pixels wide: set the rows its segment crosses */
+                    u8 a = lo[n0 + k], b = hi[n0 + k], m = (u8)(0xC0 >> (k * 2));
+                    if (b < y0 || a > y0 + 7) continue;
+                    if (a < y0) a = y0;
+                    if (b > y0 + 7) b = (u8)(y0 + 7);
+                    for (y = a; y <= b; y++) lp1[y - y0] |= m;
+                }
+                for (y = 0; y < 8; y++) { sum = (u8)(sum * 3 + lp1[y]); orv |= lp1[y]; }
+                if (scope_ok && tile_sig[c][t][0] == sum && tile_sig[c][t][1] == orv) continue;   /* tile unchanged */
+                tile_sig[c][t][0] = sum; tile_sig[c][t][1] = orv;
+                for (y = 0; y < 8; y++) lp0[y] = (u8)(y0 + y == 16 ? 0x88 : 0);
+                emit_planes((u16)(base + t));
+            }
+        }
+#ifdef PROFILE
+        tt += prof_lines - tq;
+#endif
+    labels:
+        for (ty = 0; ty < 4; ty++) for (tx = 0; tx < 8; tx++) tm[(u16)(ly + 1 + ty) * COLS + lx + tx] = (u16)(base + ty * 8 + tx) | ((u16)P_GRAPH << 9);
+        putc8(lx, ly, (char)('1' + c), amp ? P_HI : P_DIM);
+        put((u8)(lx + 2), ly, amp ? fnote(h->note) : "---", amp ? P_TXT : P_DIM);
+        if (amp) put((u8)(lx + 6), ly, fhex2(h->ins), P_DIM);
+    }
+#ifdef PROFILE
+    { u32 __far *p = (u32 __far *)(SR + 0x7F00); p[0] += tg; p[1] += tt; p[2]++; }   /* SCOPE: gather and tile time, redraws */
+#endif
+    scope_ok = 1; gvalid = 0; scope_half ^= 1;                           /* the WAVE screen redraws its graph next time */
+    put(0, 1, "SCOPE", P_HI);
+    info(0, "SCOPE", P_HI); info(1, "LIVE WAVES", P_DIM);
 }
 static void draw_screen(void) {
     tclear(); calc_sel(); draw_top();
@@ -1087,6 +1217,7 @@ static void draw_screen(void) {
     case SC_TBL: draw_table(); break;
     case SC_WAV: draw_wave(); break;
     case SC_GRV: draw_groove(); break;
+    case SC_SCOPE: draw_scope(); break;
     }
     draw_status();
 }
@@ -1147,6 +1278,7 @@ static u8 insert_at(u8 dbl) {
 }
 static u8 delete_at(void) {
     switch (screen) {
+    case SC_PROJ: if (pr_row == 9) { SR[H_NAME + name_pos] = ' '; return 1; } return 0;
     case SC_SONG: snapshot(); ROWP(s_row)[s_col] = NONE; return 1;
     case SC_CHAIN: snapshot(); CHP(c_idx)[c_row] = NONE; CHP(c_idx)[16 + c_row] = 0; return 1;
     case SC_PHR: snapshot(); gclr(p_row, field6(p_col)); return 1;
@@ -1187,7 +1319,7 @@ static u8 edit_at(u8 dir) {
             nv = clampu((s16)r[0] + dx + dy * 12, 1, 96); if (nv == r[0]) return 0;
             r[0] = nv; last_note = nv; ins = eff_ins(p_idx, p_row); start_preview(preview_channel(ins), nv, ins, 0); return 1;
         }
-        if (p_col == 1) { u8 nv; if (r[1] == NONE) return 0; nv = clampu((s16)r[1] + dx + dy * 16, 0, 31); r[1] = nv; last_ins = nv; return 1; }
+        if (p_col == 1) { u8 nv; if (r[1] == NONE) return 0; nv = clampu((s16)r[1] + dx + dy * 16, 0, 31); r[1] = nv; last_ins = nv; if (r[0]) start_preview(preview_channel(nv), r[0], nv, 0); return 1; }
         return edit_fx(r, p_col, dx, dy);
     }
     case SC_TBL: {
@@ -1196,7 +1328,7 @@ static u8 edit_at(u8 dir) {
         if (t_col == 1) { s8 v = (s8)r[1], nv = (s8)clamps(v + dx + dy * 12, -48, 48); if (nv == v) return 0; r[1] = (u8)nv; return 1; }
         return edit_fx(r, t_col, dx, dy);
     }
-    case SC_INS: { u8 ok = step_field(INS(i_idx), &IFIELDS[i_row], dx, dy); if (ok && i_row == 8 && INS(i_idx)[I_TBL] != NONE) last_table = INS(i_idx)[I_TBL]; return ok; }
+    case SC_INS: { u8 ok = step_field(INS(i_idx), &IFIELDS[i_row], dx, dy); if (ok && i_row == 8 && INS(i_idx)[I_TBL] != NONE) last_table = INS(i_idx)[I_TBL]; if (ok) audition(); return ok; }
     case SC_WAV:
         if (w_row == 1) { w_gen = wrapu((s16)w_gen + dx + dy, 11); return 0; }
         if (w_row == 2) { w_op = wrapu((s16)w_op + dx + dy, 6); return 0; }
@@ -1205,8 +1337,23 @@ static u8 edit_at(u8 dir) {
     case SC_GRV: { fp g = GRV(g_idx); u8 nv = clampu((s16)g[g_row] + dx + dy * 4, 0, 15); if (nv == g[g_row]) return 0; g[g_row] = nv; return 1; }
     case SC_PROJ: {
         const Field __far *f = &PFIELDS[pr_row]; u8 ch;
-        if (pr_row >= 9) return 0;
+        if (pr_row >= 11) return 0;
         if (pr_row == 8) { s16 n = (s16)slot + dx + dy; if (n < 0 || n >= nslots) return 0; open_slot((u8)n); return 1; }
+        if (pr_row == 9) {    /* A + left/right: next or previous character, A + up/down: ten at a time */
+            fp q = SR + H_NAME + name_pos; u8 n = 0, k;
+            for (k = 0; NAMEC[k]; k++) if (NAMEC[k] == (*q ? *q : ' ')) n = k;
+            *q = (u8)NAMEC[wrapu((s16)n + dx + dy * 10, sizeof NAMEC - 1)]; return 1;
+        }
+        if (pr_row == 10) {
+            u8 t = copy_to, k;
+            if (nslots < 2) return 0;
+            for (k = 0; k < nslots; k++) { t = (u8)((t + nslots + (dx + dy > 0 ? 1 : -1)) % nslots); if (t != slot) break; }
+            copy_to = t; return 1;
+        }
+        if (pr_row == 4) {    /* palettes: the colour ones only on colour hardware */
+            u8 v = SR[H_PAL] > PAL_MAX ? 0 : SR[H_PAL];
+            SR[H_PAL] = wrapu((s16)v + dx + dy, PAL_MAX + 1); on_orient_change(); return 1;
+        }
         ch = step_field(SR, f, dx, dy);
         if (ch && pr_row == 0 && playing) ptempo = SR[H_TEMPO];
         if (ch && pr_row == 7) apply_speaker();
@@ -1226,7 +1373,7 @@ static void move_cursor(u8 dir) {
     case SC_INS: i_row = clampu((s16)i_row + dy, 0, 15); break;
     case SC_WAV: if (w_row == 0 && dx) w_pos = clampu((s16)w_pos + dx, 0, 31); if (!sel_on) w_row = clampu((s16)w_row + dy, 0, 2); break;
     case SC_GRV: g_row = clampu((s16)g_row + dy, 0, 15); break;
-    case SC_PROJ: pr_row = clampu((s16)pr_row + dy, 0, 9); break;
+    case SC_PROJ: pr_row = clampu((s16)pr_row + dy, 0, 11); if (pr_row == 9) name_pos = clampu((s16)name_pos + dx, 0, NAME_LEN - 1); break;
     }
 }
 static void b_dir(u8 dir) {
@@ -1239,7 +1386,7 @@ static void b_dir(u8 dir) {
     case SC_TBL: t_row = d > 0 ? 15 : 0; break;
     case SC_GRV: g_row = d > 0 ? 15 : 0; break;
     case SC_INS: i_row = d > 0 ? 15 : 0; break;
-    case SC_PROJ: pr_row = d > 0 ? 9 : 0; break;
+    case SC_PROJ: pr_row = d > 0 ? 11 : 0; break;
     }
 }
 static void go_screen(s8 d) {
@@ -1251,7 +1398,7 @@ static void go_screen(s8 d) {
         else if (screen == SC_TBL) w_idx = (u8)(INS(i_idx)[I_WAVE] & 15);
     }
     sel_on = 0;
-    screen = (u8)((screen + d + 8) & 7);
+    screen = (u8)((screen + d + SC_COUNT) % SC_COUNT);
 }
 static void step_item(s8 d) {
     sel_on = 0;
@@ -1313,10 +1460,15 @@ static u8 tap_action(void) {
         if (w_row == 2) { snapshot(); wave_op(w_idx, w_op); say(OPN[w_op]); return 1; }
     }
     if (screen == SC_PROJ) {
-        if (pr_row == 9) {
-            if ((u16)(frame_count - confirm_clear) > 190) { confirm_clear = frame_count; say("A AGAIN"); return 0; }
+        if (pr_row == 11) {
+            if ((u16)(frame_count - confirm_clear) > 190) { confirm_clear = frame_count; say("A=ERASE"); return 0; }
             confirm_clear = frame_count - 1000;
             stop_play(); clear_song(); undo_valid = 0; counts_dirty = 1; s_row = s_top = 0; say("CLEARED"); return 1;
+        }
+        if (pr_row == 10 && nslots > 1) {
+            if ((u16)(frame_count - confirm_clear) > 190) { confirm_clear = frame_count; say("A=COPY"); return 0; }
+            confirm_clear = frame_count - 1000;
+            copy_song(copy_to); say(fcat("COPIED ", fdec(copy_to + 1, 1))); return 1;
         }
     }
     return 0;
@@ -1444,7 +1596,8 @@ static u16 sanitize_song(void) {
     FIX(SR + H_GROOVE, SR[H_GROOVE] < 16, 0)
     FIX(SR + H_TRANSP, (s8)SR[H_TRANSP] >= -24 && (s8)SR[H_TRANSP] <= 24, 0)
     FIX(SR + H_OUT, SR[H_OUT] <= 1, 0)
-    FIX(SR + H_PAL, SR[H_PAL] <= 2, 0)
+    FIX(SR + H_PAL, SR[H_PAL] < NPAL, 0)
+    for (i = 0; i < NAME_LEN; i++) { u8 c = SR[H_NAME + i], ok = c == 0; for (k = 0; NAMEC[k] && !ok; k++) ok = NAMEC[k] == c; FIX(SR + H_NAME + i, ok, ' ') }
     FIX(SR + H_ORIENT, SR[H_ORIENT] <= 1, 0)
     FIX(SR + H_MVOL, SR[H_MVOL] <= 15, 12)
     FIX(SR + H_SPK, SR[H_SPK] <= 3, 0)
@@ -1492,6 +1645,16 @@ static void on_orient_change(void) { release_all(); apply_display(); gvalid = pv
 /* Switch to another song slot. Songs are edited in place, so nothing is copied or lost: the
    screen, orientation and speaker settings come along, and an empty slot gets a blank song.
    The clipboard comes along too, so phrases and chains can be copied from one song to another. */
+/* Copy the whole current song, settings and name included, over another slot. */
+static void copy_song(u8 to) {
+    u8 buf[128], from = slot; u16 o;
+    stop_play();
+    for (o = 0; o < BLANK_LEN; o += sizeof buf) {
+        _disable(); map_slot(from); fcopy((fp)buf, SR + o, sizeof buf);
+        map_slot(to); fcopy(SR + o, (fp)buf, sizeof buf); _enable();
+    }
+    _disable(); outp(0xC1, 0); ((fp)MK_FP(0x1000, 0))[H_SLOT] = from; map_slot(from); _enable();
+}
 static void open_slot(u8 s) {
     u8 pal = SR[H_PAL], ori = SR[H_ORIENT], spk = SR[H_SPK], buf[128], from = slot; u16 o;
     stop_play();
@@ -1505,11 +1668,17 @@ static void open_slot(u8 s) {
         }
     _disable(); outp(0xC1, 0); ((fp)MK_FP(0x1000, 0))[H_SLOT] = s; map_slot(s); _enable();
     undo_valid = 0; counts_dirty = 1; gvalid = pvalid = 0; s_row = s_top = 0;
-    bpm = SR[H_TEMPO]; apply_speaker(); say(fcat("SONG ", fdec(s + 1, 1)));
+    if (copy_to == s) copy_to = (u8)((s + 1) % nslots);
+    bpm = SR[H_TEMPO]; apply_speaker(); apply_display(); say(fcat("SONG ", fdec(s + 1, 1)));
 }
 static void hw_init(void) {
     u8 p;
     outp(0x00, 0);
+    is_color = (inp(0xA0) & 0x02) ? 1 : 0;     /* WonderSwan Color or SwanCrystal */
+#ifdef FORCE_MONO
+    is_color = 0;                              /* test build: behave like a mono WonderSwan (Mednafen always emulates the Color) */
+#endif
+    if (is_color) outp(0x60, (u8)((inp(0x60) & 0x0F) | 0x80));   /* colour mode, 2bpp planar tiles as in mono */
     outp(0xC2, 0xFE);       /* ROM bank with the blank song and drum samples at 0x20000 */
     outp(0xC1, 0x00);       /* SRAM bank 0 at 0x10000 */
     build_font();
@@ -1540,6 +1709,7 @@ void appmain(void) {
     if (!song_valid()) new_song();
     repaired = sanitize_song() != 0;
     apply_speaker();
+    copy_to = (u8)((slot + 1) % nslots); scope_rng = 1;
     prevCh = NONE; last_note = 37; screen = SC_SONG; rng = 0xACE1; counts_dirty = 1; rng_state = 12345;
     reset_chans(); bpm = SR[H_TEMPO];
     apply_display();
@@ -1560,14 +1730,14 @@ void appmain(void) {
 #endif
         poll_input();
         if (!redraw && msg[0] && (s16)(msg_until - frame_count) == 0) redraw = 1;
-        if (!redraw && (playing || prevCh != NONE) && (u16)(frame_count - last_draw) >= 6) redraw = 1;
+        if (!redraw && (playing || prevCh != NONE) && (u16)(frame_count - last_draw) >= (screen == SC_SCOPE ? 4 : 6)) redraw = 1;
         if (redraw) {
 #ifdef PROFILE
             u16 t0 = prof_lines;
 #endif
             redraw = 0; last_draw = frame_count; draw_screen();
 #ifdef PROFILE
-            { u16 t1 = prof_lines; u16 __far *q = (u16 __far *)(SR + 0x7FE8); u16 __far *s = (u16 __far *)(SR + 0x7FC0) + screen * 2;
+            { u16 t1 = prof_lines; u16 __far *q = (u16 __far *)(SR + 0x7FE8); u16 __far *s = (u16 __far *)(SR + 0x7FC0) + (screen & 7) * 2;
               u16 d = (u16)(t1 - t0); if (d > q[0]) q[0] = d; if (d > s[0]) s[0] = d; s[1] = d; t0 = t1; }   /* compose: worst, per screen worst and last */
 #endif
             flush();
